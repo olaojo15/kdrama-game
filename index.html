@@ -1235,6 +1235,35 @@ let htpUserToggled = false;     // true once the player has manually opened/clos
 const LS_BEST_SCORE = 'kdrama_best_score';
 const LS_HTP_COLLAPSED = 'kdrama_htp_collapsed';
 const LS_THEME = 'kdrama_theme';
+
+/* ---------- Self-update ----------
+   version.json (next to index.html) holds the current build. If it differs from
+   BUILD below, the game reloads itself from a fresh URL, but never in the middle
+   of a game: if a game is under way, the update waits for Play Again.
+   Bump BUILD here AND in version.json on every deploy. */
+const BUILD = '2026-12-18.1';
+let pendingUpdate = null;
+function gameInProgress() {
+  return attemptedDramas.size > 0 || totalScore > 0 || panelOpen;
+}
+function applyUpdate(v) {
+  try { sessionStorage.setItem('kdrama_upd', v); } catch(e) {}
+  location.replace(location.pathname + '?v=' + encodeURIComponent(v));
+}
+async function checkUpdate() {
+  try {
+    const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
+    if (!r.ok) return;
+    const v = (await r.json()).build;
+    if (!v || v === BUILD) { pendingUpdate = null; return; }
+    let tried = null; try { tried = sessionStorage.getItem('kdrama_upd'); } catch(e) {}
+    if (tried === v) return; // already reloaded for this build once this session: don't loop
+    if (gameInProgress()) { pendingUpdate = v; return; }
+    applyUpdate(v);
+  } catch(e) {}
+}
+checkUpdate();
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkUpdate(); });
 function paintThemeToggle() {
   const night = document.documentElement.dataset.theme === 'night';
   const b = document.getElementById('theme-toggle');
@@ -1765,6 +1794,7 @@ function showCompletionScreen() {
 //  PLAY AGAIN
 // ═══════════════════════════════════════════════════════════
 function playAgain() {
+  if (pendingUpdate) { applyUpdate(pendingUpdate); return; }
   document.getElementById('completion-screen').classList.remove('open');
   document.getElementById('eor-screen').classList.remove('open');
   initSession();
