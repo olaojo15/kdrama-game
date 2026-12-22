@@ -1,36 +1,146 @@
-name: Catalogue migration
+name: Refresh drama catalogue
 on:
+  workflow_dispatch:
   push:
-    paths: ['.github/workflows/catalogue-migration.yml']
+    paths: ['index.html', '.github/workflows/catalogue-migration.yml']
 permissions:
   contents: write
 jobs:
-  snapshot:
+  refresh:
     runs-on: ubuntu-latest
-    timeout-minutes: 4
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - name: Save public metadata only
+      - name: Update metadata when secret is configured
+        env:
+          TMDB_KEY: ${{ secrets.TMDB_KEY }}
         run: |
           node <<'NODE'
-          const fs=require('fs'), html=fs.readFileSync('index.html','utf8');
-          const key=html.match(/const TMDB_KEY = '([a-f0-9]{32})'/)[1];
-          console.log('::add-mask::'+key);
-          const section=html.slice(html.indexOf('const RAW_QUOTES'),html.indexOf('function titleToColour'));
-          const vm=require('vm');
-          const ctx=vm.createContext({fetch,encodeURIComponent});
-          (async()=>{
-            try{
-              const result=await vm.runInContext(section+';prefetchAllPosters().then(()=>JSON.stringify(posterCache))',ctx);
-              const count=Object.values(JSON.parse(result)).filter(x=>x.posterUrl).length;
-              console.log(count+' posters');
-              if(!count||result.includes(key)||result.includes('api_key'))process.exit(1);
-              fs.writeFileSync('catalogue.json',result);
-            }catch{process.exit(1)}
-          })();
+          const fs=require('fs'), TMDB_KEY=process.env.TMDB_KEY;
+          if(!TMDB_KEY)process.exit(0);
+          const html=fs.readFileSync('index.html','utf8');
+          const CATALOGUE=Object.fromEntries([...html.matchAll(/—\s*([^\n]+?)\s*\(Kdrama\)\s*$/gm)].map(m=>[m[1].trim(),true]));
+          const TMDB_BASE = 'https://api.themoviedb.org/3';
+          const TMDB_IMG = 'https://image.tmdb.org/t/p/w342';
+          const posterCache = {}; 
+          
+          
+          
+          const TMDB_OVERRIDES = {
+            'Dr Romantic Season 2':    { id: 68398  },  
+            'To the Moon':             { id: 275177 },  
+            'The Killer Paradox':      { id: 202783 },  
+            'My Youth':                { id: 262237 },  
+            'Encounter':               { id: 83941  },  
+            'Would You Marry Me':      { id: 281011 },  
+            'Our Movie':               { id: 258256 },  
+            'Love Me':                 { id: 275989 },  
+            'Our Unwritten Seoul':     { id: 261980 },  
+            'The Art of Sarah':        { id: 273977 },  
+            'Melo Movie':              { id: 243964 },  
+            'Yonder':                  { id: 132600 },  
+            'Born Again':              { id: 100857 },  
+            'Moon in the Day':         { id: 230924 },  
+            'Tomorrow With You':       { id: 68250  },  
+            'The Price of Confession': { id: 209110 },  
+            'We Are All Trying Here':  { id: 289424 },  
+            'In Your Radiant Season':  { id: 233833 },  
+            'Still Shining':           { id: 276472 },  
+            'Karma':                   { id: 233686 },  
+            'The Frog':                { id: 219652 },  
+            'My Royal Nemesis':        { id: 303143 },  
+            'Perfect Crown':           { id: 278573 },  
+            'A Model Family':          { id: 132171 },  
+            'A Shop for Killers':      { id: 215072 },  
+            'Doctor on the Edge':      { id: 287009 },  
+            'The Murky Stream':        { id: 230926 },  
+            'See You at Work Tomorrow!': { id: 289763 },  
+            'Dream to You':            { id: 301412 },  
+            'The Husband':             { id: 300954 },  
+            'The Art of Negotiation':  { id: 255298 },  
+            'The Scarecrow':           { id: 292121 },  
+            'Little Women':            { id: 134675 },  
+            'Gold Land':                { id: 278113 },  
+            'Mousetrap':               { id: 290193 },  
+          };
+          
+          async function fetchTMDB(drama) {
+            if (posterCache[drama]) return posterCache[drama];
+            try {
+              const override = TMDB_OVERRIDES[drama];
+              let r = null;
+          
+              if (override && override.id) {
+                
+                const res = await fetch(`${TMDB_BASE}/tv/${override.id}?api_key=${TMDB_KEY}&language=en-US`);
+                const data = await res.json();
+                if (data.poster_path) {
+                  r = { poster_path: data.poster_path, first_air_date: data.first_air_date, overview: data.overview };
+                }
+              } else {
+                
+                const searchTerm = (override && override.search) ? override.search : drama;
+                const query = encodeURIComponent(searchTerm);
+                const res = await fetch(`${TMDB_BASE}/search/tv?api_key=${TMDB_KEY}&query=${query}&language=en-US&page=1`);
+                const data = await res.json();
+                if (data.results && data.results.length > 0) r = data.results[0];
+              }
+          
+              if (r) {
+                posterCache[drama] = {
+                  posterUrl: r.poster_path ? `${TMDB_IMG}${r.poster_path}` : null,
+                  year: r.first_air_date ? r.first_air_date.substring(0, 4) : '',
+                  synopsis: truncateSynopsis(r.overview)
+                };
+              } else {
+                posterCache[drama] = { posterUrl: null, year: '', synopsis: '' };
+              }
+            } catch(e) {
+              posterCache[drama] = { posterUrl: null, year: '', synopsis: '' };
+            }
+            return posterCache[drama];
+          }
+          
+          
+          
+          function truncateSynopsis(text) {
+            if (!text) return '';
+            const clean = text.trim();
+            if (clean.length <= 170) return clean;
+            const cut = clean.slice(0, 170);
+            const lastSpace = cut.lastIndexOf(' ');
+            return `${cut.slice(0, lastSpace > 0 ? lastSpace : 170)}…`;
+          }
+          
+          async function prefetchAllPosters() {
+            const dramas = Object.keys(CATALOGUE);
+            
+            for (let i = 0; i < dramas.length; i += 5) {
+              const batch = dramas.slice(i, i + 5);
+              await Promise.all(batch.map(d => fetchTMDB(d)));
+            }
+          }
+          
+          
+          
+          prefetchAllPosters().then(()=>{
+            const cache=JSON.parse(fs.readFileSync('catalogue.json','utf8'));
+            for(const [name,data] of Object.entries(posterCache))if(data.posterUrl)cache[name]=data;
+            const result=JSON.stringify(cache);
+            if(result.includes(TMDB_KEY)||!Object.values(posterCache).some(x=>x.posterUrl))process.exit(1);
+            fs.writeFileSync('catalogue.json',result);
+          });
           NODE
+          git add catalogue.json
+          git diff --cached --quiet && exit 0
           git config user.name github-actions
           git config user.email github-actions[bot]@users.noreply.github.com
-          git add catalogue.json
-          git commit -m "Cache public drama metadata for keyless playback"
+          git commit -m "Refresh public drama metadata"
           git push
+      - name: Check public Pages deployment
+        run: |
+          for i in {1..15}; do
+            if curl -fsSL "https://olaojo15.github.io/kdrama-game/?check=$GITHUB_RUN_ID-$i" -o /tmp/game.html && grep -q 'catalogue.json' /tmp/game.html && ! grep -Eq 'TMDB_KEY|api_key=' /tmp/game.html && curl -fsSL https://olaojo15.github.io/kdrama-game/catalogue.json -o /tmp/data.json && node -e 'if(Object.keys(require("/tmp/data.json")).length<50)process.exit(1)'; then exit 0; fi
+            sleep 8
+          done
+          exit 1
