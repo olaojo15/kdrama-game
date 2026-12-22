@@ -1088,109 +1088,14 @@ const TOTAL_ROUNDS = Math.ceil(UNIQUE_DRAMAS / CARDS_PER_ROUND);
 // ═══════════════════════════════════════════════════════════
 //  TMDB
 // ═══════════════════════════════════════════════════════════
-const TMDB_KEY = '95231a3ad40e2698d29f488a292041cd';
-const TMDB_BASE = 'https://api.themoviedb.org/3';
-const TMDB_IMG = 'https://image.tmdb.org/t/p/w342';
-const posterCache = {}; // { dramaTitle: { posterUrl, year } }
-
-// Overrides for titles that don't resolve cleanly via text search.
-// Each entry uses a confirmed TMDB numeric ID to fetch the exact correct Korean show.
-const TMDB_OVERRIDES = {
-  'Dr Romantic Season 2':    { id: 68398  },  // Listed as "Dr. Romantic" on TMDB (with dot)
-  'To the Moon':             { id: 275177 },  // Text search returns non-Korean results first
-  'The Killer Paradox':      { id: 202783 },  // TMDB title is "A Killer Paradox" (ID confirmed)
-  'My Youth':                { id: 262237 },  // Multiple "My Youth" entries; this is the Korean 2025 one
-  'Encounter':               { id: 83941  },  // Two Encounter shows on TMDB; this is the Korean 2018 one
-  'Would You Marry Me':      { id: 281011 },  // Two entries; this is the Korean 2025 one
-  'Our Movie':               { id: 258256 },  // Generic title could collide
-  'Love Me':                 { id: 275989 },  // Generic title; multiple entries
-  'Our Unwritten Seoul':     { id: 261980 },  // Confirmed Korean ID
-  'The Art of Sarah':        { id: 273977 },  // Confirmed Korean ID
-  'Melo Movie':              { id: 243964 },  // Confirmed Korean ID
-  'Yonder':                  { id: 132600 },  // Confirmed Korean ID
-  'Born Again':              { id: 100857 },  // Confirmed Korean ID
-  'Moon in the Day':         { id: 230924 },  // Confirmed Korean ID
-  'Tomorrow With You':       { id: 68250  },  // Confirmed Korean ID
-  'The Price of Confession': { id: 209110 },  // Confirmed Korean ID
-  'We Are All Trying Here':  { id: 289424 },  // Confirmed Korean ID
-  'In Your Radiant Season':  { id: 233833 },  // Confirmed Korean ID
-  'Still Shining':           { id: 276472 },  // Confirmed Korean ID
-  'Karma':                   { id: 233686 },  // Confirmed Korean ID
-  'The Frog':                { id: 219652 },  // Confirmed Korean ID
-  'My Royal Nemesis':        { id: 303143 },  // Confirmed Korean 2026 ID
-  'Perfect Crown':           { id: 278573 },  // Confirmed Korean ID
-  'A Model Family':          { id: 132171 },  // Confirmed Korean ID
-  'A Shop for Killers':      { id: 215072 },  // Confirmed Korean ID
-  'Doctor on the Edge':      { id: 287009 },  // Confirmed Korean ID
-  'The Murky Stream':        { id: 230926 },  // Confirmed Korean ID
-  'See You at Work Tomorrow!': { id: 289763 },  // Confirmed Korean ID
-  'Dream to You':            { id: 301412 },  // Confirmed Korean ID
-  'The Husband':             { id: 300954 },  // Text search could surface "The Second Husband" instead
-  'The Art of Negotiation':  { id: 255298 },  // Confirmed Korean ID
-  'The Scarecrow':           { id: 292121 },  // Text search could surface the 1964 British serial
-  'Little Women':            { id: 134675 },  // Text search returns the 2017/1978 Western versions first
-  'Gold Land':                { id: 278113 },  // Confirmed Korean ID
-  'Mousetrap':               { id: 290193 },  // Confirmed Korean ID
-};
-
-async function fetchTMDB(drama) {
-  if (posterCache[drama]) return posterCache[drama];
-  try {
-    const override = TMDB_OVERRIDES[drama];
-    let r = null;
-
-    if (override && override.id) {
-      // Direct ID lookup — bypasses search entirely
-      const res = await fetch(`${TMDB_BASE}/tv/${override.id}?api_key=${TMDB_KEY}&language=en-US`);
-      const data = await res.json();
-      if (data.poster_path) {
-        r = { poster_path: data.poster_path, first_air_date: data.first_air_date, overview: data.overview };
-      }
-    } else {
-      // Normal title search
-      const searchTerm = (override && override.search) ? override.search : drama;
-      const query = encodeURIComponent(searchTerm);
-      const res = await fetch(`${TMDB_BASE}/search/tv?api_key=${TMDB_KEY}&query=${query}&language=en-US&page=1`);
-      const data = await res.json();
-      if (data.results && data.results.length > 0) r = data.results[0];
-    }
-
-    if (r) {
-      posterCache[drama] = {
-        posterUrl: r.poster_path ? `${TMDB_IMG}${r.poster_path}` : null,
-        year: r.first_air_date ? r.first_air_date.substring(0, 4) : '',
-        synopsis: truncateSynopsis(r.overview)
-      };
-    } else {
-      posterCache[drama] = { posterUrl: null, year: '', synopsis: '' };
-    }
-  } catch(e) {
-    posterCache[drama] = { posterUrl: null, year: '', synopsis: '' };
-  }
-  return posterCache[drama];
-}
-
-// Trim TMDB overviews to a consistent length so the reveal panel never
-// balloons for the small number of unusually long synopses.
-function truncateSynopsis(text) {
-  if (!text) return '';
-  const clean = text.trim();
-  if (clean.length <= 170) return clean;
-  const cut = clean.slice(0, 170);
-  const lastSpace = cut.lastIndexOf(' ');
-  return `${cut.slice(0, lastSpace > 0 ? lastSpace : 170)}…`;
-}
-
+const posterCache = {};
 async function prefetchAllPosters() {
-  const dramas = Object.keys(CATALOGUE);
-  // Batch in groups of 5 to avoid rate limiting
-  for (let i = 0; i < dramas.length; i += 5) {
-    const batch = dramas.slice(i, i + 5);
-    await Promise.all(batch.map(d => fetchTMDB(d)));
-  }
+  try {
+    const response = await fetch('catalogue.json', {cache:'no-cache'});
+    if (response.ok) Object.assign(posterCache, await response.json());
+  } catch { /* Use existing title cards when offline. */ }
 }
 
-// Deterministic pastel from title string
 function titleToColour(title) {
   let hash = 0;
   for (let i = 0; i < title.length; i++) hash = title.charCodeAt(i) + ((hash << 5) - hash);
@@ -1241,7 +1146,7 @@ const LS_THEME = 'kdrama_theme';
    BUILD below, the game reloads itself from a fresh URL, but never in the middle
    of a game: if a game is under way, the update waits for Play Again.
    Bump BUILD here AND in version.json on every deploy. */
-const BUILD = '2026-12-18.1';
+const BUILD = '2026-12-22.1';
 let pendingUpdate = null;
 function gameInProgress() {
   return attemptedDramas.size > 0 || totalScore > 0 || panelOpen;
