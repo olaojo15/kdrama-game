@@ -1,0 +1,36 @@
+name: Catalogue migration
+on:
+  push:
+    paths: ['.github/workflows/catalogue-migration.yml']
+permissions:
+  contents: write
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - name: Save public metadata only
+        run: |
+          node <<'NODE'
+          const fs=require('fs'), html=fs.readFileSync('index.html','utf8');
+          const key=html.match(/const TMDB_KEY = '([a-f0-9]{32})'/)[1];
+          console.log('::add-mask::'+key);
+          const section=html.slice(html.indexOf('const RAW_QUOTES'),html.indexOf('function titleToColour'));
+          const vm=require('vm');
+          const ctx=vm.createContext({fetch,encodeURIComponent});
+          (async()=>{
+            try{
+              const result=await vm.runInContext(section+';prefetchAllPosters().then(()=>JSON.stringify(posterCache))',ctx);
+              const count=Object.values(JSON.parse(result)).filter(x=>x.posterUrl).length;
+              console.log(count+' posters');
+              if(!count||result.includes(key)||result.includes('api_key'))process.exit(1);
+              fs.writeFileSync('catalogue.json',result);
+            }catch{process.exit(1)}
+          })();
+          NODE
+          git config user.name github-actions
+          git config user.email github-actions[bot]@users.noreply.github.com
+          git add catalogue.json
+          git commit -m "Cache public drama metadata for keyless playback"
+          git push
